@@ -369,7 +369,7 @@ def validate_envelope(envelope_: Any) -> list[str]:
             problems.append(f"trust.{field} must contain only strings")
 
     verdict = trust.get("verdict")
-    if verdict is not None and verdict not in VALID_VERDICTS:
+    if verdict is not None and (not isinstance(verdict, str) or verdict not in VALID_VERDICTS):
         problems.append(
             f"trust.verdict {verdict!r} is not one of "
             f"{sorted(VALID_VERDICTS)}")
@@ -384,7 +384,7 @@ def validate_envelope(envelope_: Any) -> list[str]:
         problems.append(f"trust.confidence {conf} is outside 0.0-1.0")
         return problems
 
-    if verdict in VERDICT_BANDS:
+    if isinstance(verdict, str) and verdict in VERDICT_BANDS:
         low, high = VERDICT_BANDS[verdict]
         raw_warnings = trust.get("warnings")
         warns: tuple[Any, ...] = tuple(raw_warnings) if isinstance(raw_warnings, list) else ()

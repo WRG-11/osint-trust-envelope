@@ -84,6 +84,15 @@ def test_an_unknown_verdict_is_reported() -> None:
     assert any("not one of" in p for p in validate_envelope(env))
 
 
+@pytest.mark.parametrize("verdict", [[], {}, ["verified"], 7])
+def test_a_verdict_of_the_wrong_type_is_reported_never_raised(verdict) -> None:
+    """JSON can carry a list or an object here; neither is hashable."""
+    env = {"result": {}, "trust": {
+        "verdict": verdict, "confidence": 0.5, "method": "m",
+        "source": "s", "warnings": [], "errors": [], "reasoning": []}}
+    assert any("not one of" in p for p in validate_envelope(env))
+
+
 @pytest.mark.parametrize("bad,expected", [
     ("not an envelope", "expected dict"),
     ({"trust": {}}, "missing 'result' key"),
