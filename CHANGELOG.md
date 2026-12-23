@@ -19,6 +19,19 @@ the package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `tests/test_readme_demo_sample.py` runs `demo.py` and fails when the README's
   quoted output is not what the demo prints.
+- CI runs Python 3.13 and 3.14 as well, and `pyproject.toml` lists them.
+- Tests hold the README's per-source ceiling table, its Python examples and
+  its context cap table against the code.
+
+### Fixed
+
+- `validate_envelope` raised `TypeError` on a `trust.verdict` that is a list or
+  an object. It now reports it, as it does every other malformed field.
+- The ceiling table had no row for `wrap_name` or `wrap_generic`.
+- The README said a phone result always carries
+  `number_portability_not_reflected`; a number that does not parse does not.
+- The README now says that the history provider is consulted only when
+  `username=` is passed.
 
 ## [0.2.1] - 2026-09-25
 

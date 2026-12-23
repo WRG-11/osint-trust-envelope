@@ -109,10 +109,12 @@ concrete tradecraft reason the source type can't escape.
 | `wrap_domain` | **verified** (<= 0.96). Two of four base sources alone lands at `inferred`; two plus DNSSEC / CT / SSL-deep corroboration clears the floor. | DNS + RDAP + SSL + HTTP are authoritative *for the domain*; registrar/WHOIS data is frequently privacy-redacted. |
 | `wrap_breach` | **verified** (<= 0.97) | The HIBP k-anonymity password check is cryptographically real; the email-breach path needs a paid key. |
 | `wrap_whois` / `wrap_ssl` / `wrap_metadata` | **verified** | RDAP API, a TLS handshake, and a local binary parse are authoritative for what they measure (EXIF can still be spoofed or stripped). |
+| `wrap_name` | heuristic | Nothing is looked up: a name is expanded into candidate handles for a later scan. |
 | `wrap_pipeline` | **= weakest sub-module** | A pipeline is only as trustworthy as its least-trustworthy link. |
+| `wrap_generic` | whatever the caller passes (`unverified` by default) | The fallback for a source without its own wrapper: it derives no ceiling, so the verdict is your assertion. |
 
 Mandatory honesty disclaimers ride along in `trust.warnings` and are always
-present for the relevant source type - e.g. a phone result always carries
+present for the relevant source type - e.g. a number that parses always carries
 `number_portability_not_reflected`; an email always carries
 `mailbox_existence_not_proven`; an IP always carries
 `ip_geolocation_is_isp_level_not_user_level`. They cannot be configured off.
@@ -260,7 +262,8 @@ trust._get_site_confidences = my_history
 ```
 
 The shipped defaults are no-ops, so out of the box the scanner uses only the
-static ladder. Wiring a provider is entirely opt-in.
+static ladder. Wiring a provider is entirely opt-in, and it is consulted only
+when you pass `username=` to `wrap_username_scan`.
 
 ---
 
