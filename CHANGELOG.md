@@ -17,6 +17,8 @@ the package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The README says who the library is for and where to ask for help, and installing
   comes before the examples. "Used by" keeps its two examples and drops a usage
   claim that a reader could not check.
+- The package classifier is "3 - Alpha" instead of "4 - Beta", to match the README,
+  which calls the library experimental.
 
 ### Added
 
