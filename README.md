@@ -13,6 +13,8 @@ What this does: it wraps each result in a `{"result": ..., "trust": ...}` envelo
 verdict cannot go above what that source type supports. The limit is in the code, not in
 the caller's discipline.
 
+For developers whose tool shows OSINT lookups to someone who will act on them.
+
 ```bash
 git clone https://github.com/WRG-11/osint-trust-envelope && cd osint-trust-envelope
 python demo.py    # Python 3.10 or newer, nothing to install
@@ -38,6 +40,13 @@ A phone result does not come back `verified`, whatever input you give it.
 Status: experimental. No runtime dependencies. Not on PyPI yet. The library makes no
 network calls; you bring the raw result. The confidence numbers are hand-calibrated
 heuristics and have not been validated against a labelled corpus.
+
+## Install
+
+```bash
+# Not on PyPI yet. From a checkout of this repository:
+pip install .
+```
 
 ## In code
 
@@ -185,15 +194,7 @@ that pretended otherwise would be the same overclaim in a new place.
 
 ---
 
-## Used by
-
-### `wrg_project_osint` — token-project OSINT aggregator
-
-[WRG-11](https://github.com/WRG-11) uses this library to
-wrap [maigret](https://github.com/soxoj/maigret) username-scan results and
-RDAP domain-age lookups before surfacing them to the CLI and cockpit.
-
-The integration produced two concrete observations:
+## Two results to read carefully
 
 **Zero hits across N responsive sites is a strong negative (`inferred`, not `unverified`)**
 
@@ -297,21 +298,6 @@ context can still report `verified`, just never above 0.70. Omitting
 
 ---
 
-## Install
-
-```bash
-# Not on PyPI yet. From a checkout of this repository:
-pip install .
-```
-
-Zero runtime dependencies. Python 3.10+.
-
-## Run the demo
-
-```bash
-python demo.py
-```
-
 ## Run the tests
 
 ```bash
@@ -321,15 +307,25 @@ pytest
 
 ---
 
+## Help
+
+Questions, bugs and wrong ceilings go to the
+[issue tracker](https://github.com/WRG-11/osint-trust-envelope/issues). Report a vulnerability
+privately, as [SECURITY.md](SECURITY.md) describes.
+
 ## License
 
 MIT - see [LICENSE](LICENSE).
 
----
+## Related projects
 
-## Part of the WRG-11 ecosystem
-
-- [mcp-objauthz-lab](https://github.com/WRG-11/mcp-objauthz-lab) — vulnerable-by-design MCP server for learning BOLA/IDOR
-- [devguard-scan](https://github.com/WRG-11/devguard-scan) — 100% client-side secret scanner
-
-Full index → [github.com/WRG-11](https://github.com/WRG-11)
+- [wrg-sigma-rules](https://github.com/WRG-11/wrg-sigma-rules): Sigma rules for ransomware, threat
+  actors and AI/LLM vulnerabilities, with an MCP server that validates and converts them
+- [mcp-objauthz-lab](https://github.com/WRG-11/mcp-objauthz-lab): a vulnerable-by-design MCP
+  server for practising object-level authorization bugs, with Semgrep rules that look for them
+- [devguard-scan](https://github.com/WRG-11/devguard-scan): a secret scanner for the browser, the
+  command line and CI
+- [ai-security-toolkit](https://github.com/WRG-11/ai-security-toolkit): a prompt injection detector, an
+  LLM scanner and an LLM firewall in standard-library Python, with two vulnerable labs
+- [desktop-automation-mcp](https://github.com/WRG-11/desktop-automation-mcp): an MCP server that operates
+  only the Windows application windows named in a policy file
