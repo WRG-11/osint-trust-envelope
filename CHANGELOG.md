@@ -14,6 +14,9 @@ the package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The README opens with what the library does, the command that runs the demo
   and the demo's first case as printed. The Python example moves under
   "In code". The separate "Status" section is folded into the opening.
+- The README says who the library is for and where to ask for help, and installing
+  comes before the examples. "Used by" keeps its two examples and drops a usage
+  claim that a reader could not check.
 
 ### Added
 
