@@ -144,7 +144,8 @@ def _safe_list(value: Any) -> list[Any]:
     ``raw.get("key") or []`` has the same gap as the one ``_safe_dict`` closes:
     a truthy value of the wrong type passes through, and iterating it or taking
     its length raises. A string or a mapping can be iterated, but its characters
-    or keys are not entries, so both count as "no data".
+    or keys are not entries, so both count as "no data". A caller for which an
+    empty list reads as good news must say so in a warning.
     """
     if isinstance(value, (str, bytes, dict)):
         return []
@@ -812,6 +813,13 @@ def wrap_username_scan(
                         f"{inferred_floor:.2f} - verdict held at heuristic."
                     )
 
+    # Such a hit still counts towards the platform total, so say that nobody can
+    # tell which platform it was.
+    unreadable_sites = sum(
+        1 for r in enriched
+        if r.get("status") == "found" and r.get("site") and not isinstance(r["site"], str))
+    if unreadable_sites:
+        warnings.append(f"{unreadable_sites}_hits_with_unreadable_site")
     if err_count > 0:
         warnings.append(f"{err_count}_sites_errored")
     if site_confs:
@@ -990,7 +998,9 @@ def wrap_email(raw: dict[str, Any], *, context: str | None = None) -> dict[str, 
         warnings.append("dmarc_policy_none_no_enforcement")
     if spf_present and spf_all_qualifier == "+":
         warnings.append("spf_all_open_relay_risk")
-    if not mx_records and mx_reachable:
+    if not mx_records and validation.get("mx_records"):
+        warnings.append("mx_records_unreadable")
+    elif not mx_records and mx_reachable:
         # Reachability inferred from A-record fallback only.
         warnings.append("mx_inferred_from_a_record_fallback")
     if raw.get("breach_summary") is None and format_valid:
@@ -1262,7 +1272,13 @@ def wrap_ip(raw: dict[str, Any], *, context: str | None = None) -> dict[str, Any
 
     is_tor = bool(tor.get("is_tor"))
     dnsbl_listed = bool(dnsbl.get("listed"))
-    dnsbl_hits = [h for h in _safe_list(dnsbl.get("hits")) if isinstance(h, dict)]
+    # An unreadable hit is kept as a nameless one: dropping it would make a
+    # listed address look cleaner than the source said it was.
+    dnsbl_hits = [
+        h if isinstance(h, dict) else {} for h in _safe_list(dnsbl.get("hits"))]
+    dnsbl_hits_missing = dnsbl_listed and not dnsbl_hits
+    if dnsbl_hits_missing:
+        dnsbl_hits = [{}]
     asn_class = asn.get("class") or "unknown"
     asn_label = asn.get("label")
 
@@ -1296,7 +1312,7 @@ def wrap_ip(raw: dict[str, Any], *, context: str | None = None) -> dict[str, Any
     # DNSBL: warning per hit, no confidence change (the list itself is opinionated)
     if dnsbl_listed:
         for hit in dnsbl_hits:
-            warnings.append(f"dnsbl_listed:{hit.get('name', 'unknown')}")
+            warnings.append(f"dnsbl_listed:{hit.get('name') or 'unknown'}")
     elif dnsbl.get("skipped_reason"):
         # not a real signal, just transparency
         pass
@@ -1329,7 +1345,8 @@ def wrap_ip(raw: dict[str, Any], *, context: str | None = None) -> dict[str, Any
             "membership fact, independent of whether the other lookups worked.")
     if dnsbl_listed:
         reasoning.append(
-            f"Listed on {len(dnsbl_hits)} blocklist(s) - reputational context, "
+            f"Listed on {'at least ' if dnsbl_hits_missing else ''}"
+            f"{len(dnsbl_hits)} blocklist(s) - reputational context, "
             f"deliberately not folded into the confidence.")
     if asn_class in ("cloud", "hosting", "mobile"):
         reasoning.append(
@@ -1478,6 +1495,10 @@ def wrap_domain(raw: dict[str, Any], *, context: str | None = None) -> dict[str,
         warnings.append(f"ct_log_unavailable:{ct.get('skipped_reason')}")
     if ct_count > 0:
         warnings.append(f"ct_revealed_{ct_count}_subdomains")
+    if _safe_int(ct.get("count") or 0, default=-1) == -1:
+        warnings.append("ct_log_count_unreadable")
+    if ct_alive.get("alive") and not ct_alive_count:
+        warnings.append("ct_alive_unreadable")
 
     # Tier-2 SSL deep warnings (only when SSL was actually inspected)
     if has_ssl:
@@ -1937,7 +1958,7 @@ def wrap_metadata(raw: dict[str, Any]) -> dict[str, Any]:
             confidence=0.10,
             method="local_binary_parse",
             source="local filesystem",
-            errors=[raw.get("error", "no_metadata_extracted")] if raw.get("error") else [],
+            errors=[str(raw["error"])] if raw.get("error") else [],
             reasoning=[
                 ("Nothing was extracted - either the format carries no metadata "
                 "or it was stripped; this cannot distinguish the two."),

@@ -34,7 +34,12 @@ the package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `results` and `site` (`wrap_username_scan`), `validation.mx_records`
   (`wrap_email`), `social_checks` (`wrap_phone`), `dnsbl.hits` (`wrap_ip`),
   `ct_alive.alive` (`wrap_domain`) and `modules` (`wrap_pipeline`). They now
-  count as "no data", and a malformed entry in `dnsbl.hits` is skipped.
+  count as "no data". Where that alone would read as good news, a warning says
+  the field was unreadable.
+- `wrap_ip` always warns about an address reported as listed: a hit it cannot
+  read, or a missing hit list, gives `dnsbl_listed:unknown`.
+- `wrap_metadata` copied an `error` that is not text into `trust.errors`, which
+  `validate_envelope` rejects. It is now converted to text.
 - `corroborate_identities` raised on an envelope whose `results` is not a list
   of objects. It now skips what it cannot read.
 - An infinite `services_found` or `ct_logs.count` raised `OverflowError`; it
