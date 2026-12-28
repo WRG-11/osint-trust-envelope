@@ -11,12 +11,12 @@ the package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **Behaviour change:** `wrap_pipeline` counts a module whose value is not an
+- Behaviour change: `wrap_pipeline` counts a module whose value is not an
   object (for example an error string) as `unverified` and names it in
   `pipeline_malformed_modules:<names>`. It used to skip the module, so the
   aggregate could stay `verified`. A module that is absent or `None` is still
   skipped.
-- **Behaviour change:** `wrap_username_scan` counts a result row that is not an
+- Behaviour change: `wrap_username_scan` counts a result row that is not an
   object as a site that errored and reports `<n>_unreadable_result_rows`. It
   used to drop the row, so a mostly unreadable scan could look like a clean
   negative.
