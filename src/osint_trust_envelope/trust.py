@@ -117,7 +117,7 @@ def _safe_int(value: Any, default: int = 0) -> int:
     """
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: infinity
         return default
 
 
@@ -136,6 +136,23 @@ def _safe_dict(value: Any) -> dict[str, Any]:
     passing a non-dict value for each wrapper's top-level nested field.
     """
     return value if isinstance(value, dict) else {}
+
+
+def _safe_list(value: Any) -> list[Any]:
+    """Coerce a caller-supplied collection field to a list, never raising.
+
+    ``raw.get("key") or []`` has the same gap as the one ``_safe_dict`` closes:
+    a truthy value of the wrong type passes through, and iterating it or taking
+    its length raises. A string or a mapping can be iterated, but its characters
+    or keys are not entries, so both count as "no data". A caller for which an
+    empty list reads as good news must say so in a warning.
+    """
+    if isinstance(value, (str, bytes, dict)):
+        return []
+    try:
+        return list(value)
+    except TypeError:
+        return []
 
 
 def _enforce_band(
@@ -496,11 +513,13 @@ IDENTITY_MAX_BOOST = 0.20
 def _platforms_from_envelope(env: dict[str, Any]) -> set[str]:
     """Extract the set of sites this username was *found* on."""
     try:
-        results = env.get("result", {}).get("results", []) or []
+        results = _safe_list(env.get("result", {}).get("results"))
     except AttributeError:
         return set()
     sites: set[str] = set()
     for r in results:
+        if not isinstance(r, dict):
+            continue
         if r.get("status") == "found" and r.get("site"):
             sites.add(str(r["site"]))
     return sites
@@ -613,8 +632,13 @@ def wrap_username_scan(
 
     # The caller passes the raw username-scan dict:
     # {sites_checked, sites_found, results: [...]}.
-    raw_results = [r for r in (raw.get("results") or []) if isinstance(r, dict)]
-    err_count = sum(1 for r in raw_results if r.get("status") == "error")
+    all_rows = _safe_list(raw.get("results"))
+    raw_results = [r for r in all_rows if isinstance(r, dict)]
+    # A row nobody can read is a site that gave no answer: it weighs the same as
+    # an "error" row, so a mostly unreadable scan is not a clean negative.
+    unreadable_rows = len(all_rows) - len(raw_results)
+    err_count = unreadable_rows + sum(
+        1 for r in raw_results if r.get("status") == "error")
     # How many sites actually responded at all -- independent of strict
     # mode's confidence filtering below, which only drops "found" hits for
     # being low-confidence. A site that answered "found" but got filtered
@@ -623,7 +647,7 @@ def wrap_username_scan(
     # majority-error verdict out of a scan that mostly worked. See
     # ``checked_after`` for the (deliberately different) post-filter count
     # used for the confidence-ratio math and the reported extras.
-    responded_count = len(raw_results)
+    responded_count = len(all_rows)
     parking_hits = sum(
         1 for r in raw_results
         if r.get("status") == "not_found" and "parking" in str(r.get("message", "")).lower()
@@ -636,7 +660,7 @@ def wrap_username_scan(
     for r in raw_results:
         rr = dict(r)
         site = rr.get("site", "")
-        if site and site in site_confs:
+        if site and isinstance(site, str) and site in site_confs:
             hc = round(site_confs[site], 4)
             rr["historical_confidence"] = hc
             # Only run anomaly check on "found" hits — anomalies on misses
@@ -663,7 +687,7 @@ def wrap_username_scan(
 
     # Recompute counts AFTER strict filter so the UI sees consistent numbers.
     found_after = sum(1 for r in enriched if r.get("status") == "found")
-    checked_after = len(enriched)
+    checked_after = len(enriched) + unreadable_rows
 
     if checked_after == 0:
         verdict, conf = UNVERIFIED, 0.05
@@ -679,7 +703,7 @@ def wrap_username_scan(
         verdict, conf = INFERRED, 0.60
         warnings.append("no_hits_but_sites_responded")
         reasoning.append(
-            f"{checked_after} sites responded cleanly, zero hits - strong negative signal."
+            f"{len(enriched)} sites responded cleanly, zero hits - strong negative signal."
         )
         if parking_hits > 0:
             reasoning.append(
@@ -794,6 +818,15 @@ def wrap_username_scan(
                         f"{inferred_floor:.2f} - verdict held at heuristic."
                     )
 
+    # Such a hit still counts towards the platform total, so say that nobody can
+    # tell which platform it was.
+    unreadable_sites = sum(
+        1 for r in enriched
+        if r.get("status") == "found" and r.get("site") and not isinstance(r["site"], str))
+    if unreadable_sites:
+        warnings.append(f"{unreadable_sites}_hits_with_unreadable_site")
+    if unreadable_rows:
+        warnings.append(f"{unreadable_rows}_unreadable_result_rows")
     if err_count > 0:
         warnings.append(f"{err_count}_sites_errored")
     if site_confs:
@@ -884,7 +917,7 @@ def wrap_email(raw: dict[str, Any], *, context: str | None = None) -> dict[str, 
     validation = _safe_dict(raw.get("validation"))
     format_valid = bool(validation.get("format_valid"))
     mx_reachable = bool(validation.get("mx_reachable"))
-    mx_records = validation.get("mx_records") or []
+    mx_records = _safe_list(validation.get("mx_records"))
     mx_provider = validation.get("mx_provider")
     spf = _safe_dict(validation.get("spf"))
     dmarc = _safe_dict(validation.get("dmarc"))
@@ -972,7 +1005,9 @@ def wrap_email(raw: dict[str, Any], *, context: str | None = None) -> dict[str, 
         warnings.append("dmarc_policy_none_no_enforcement")
     if spf_present and spf_all_qualifier == "+":
         warnings.append("spf_all_open_relay_risk")
-    if not mx_records and mx_reachable:
+    if not mx_records and validation.get("mx_records"):
+        warnings.append("mx_records_unreadable")
+    elif not mx_records and mx_reachable:
         # Reachability inferred from A-record fallback only.
         warnings.append("mx_inferred_from_a_record_fallback")
     if raw.get("breach_summary") is None and format_valid:
@@ -1208,7 +1243,7 @@ def wrap_phone(raw: dict[str, Any], *, context: str | None = None) -> dict[str, 
                 "carrier_source": parsed.get("carrier_source"),
                 "messenger_hits": hit_count,
                 "messengers_checked": [
-                    s.get("platform") for s in social if isinstance(s, dict)
+                    s.get("platform") for s in _safe_list(social) if isinstance(s, dict)
                 ],
                 "numverify_used": bool(reverse.get("lookup_done")),
                 "context": context or "default",
@@ -1244,7 +1279,13 @@ def wrap_ip(raw: dict[str, Any], *, context: str | None = None) -> dict[str, Any
 
     is_tor = bool(tor.get("is_tor"))
     dnsbl_listed = bool(dnsbl.get("listed"))
-    dnsbl_hits = list(dnsbl.get("hits") or [])
+    # An unreadable hit is kept as a nameless one: dropping it would make a
+    # listed address look cleaner than the source said it was.
+    dnsbl_hits = [
+        h if isinstance(h, dict) else {} for h in _safe_list(dnsbl.get("hits"))]
+    dnsbl_hits_missing = dnsbl_listed and not dnsbl_hits
+    if dnsbl_hits_missing:
+        dnsbl_hits = [{}]
     asn_class = asn.get("class") or "unknown"
     asn_label = asn.get("label")
 
@@ -1278,7 +1319,7 @@ def wrap_ip(raw: dict[str, Any], *, context: str | None = None) -> dict[str, Any
     # DNSBL: warning per hit, no confidence change (the list itself is opinionated)
     if dnsbl_listed:
         for hit in dnsbl_hits:
-            warnings.append(f"dnsbl_listed:{hit.get('name', 'unknown')}")
+            warnings.append(f"dnsbl_listed:{hit.get('name') or 'unknown'}")
     elif dnsbl.get("skipped_reason"):
         # not a real signal, just transparency
         pass
@@ -1311,7 +1352,8 @@ def wrap_ip(raw: dict[str, Any], *, context: str | None = None) -> dict[str, Any
             "membership fact, independent of whether the other lookups worked.")
     if dnsbl_listed:
         reasoning.append(
-            f"Listed on {len(dnsbl_hits)} blocklist(s) - reputational context, "
+            f"Listed on {'at least ' if dnsbl_hits_missing else ''}"
+            f"{len(dnsbl_hits)} blocklist(s) - reputational context, "
             f"deliberately not folded into the confidence.")
     if asn_class in ("cloud", "hosting", "mobile"):
         reasoning.append(
@@ -1397,7 +1439,7 @@ def wrap_domain(raw: dict[str, Any], *, context: str | None = None) -> dict[str,
     dnssec_validated = bool(dnssec.get("validated"))
     dnssec_checked = bool(dnssec.get("checked"))
     ct_count = _safe_int(ct.get("count") or 0)
-    ct_alive_count = len(ct_alive.get("alive") or [])
+    ct_alive_count = len(_safe_list(ct_alive.get("alive")))
     spf_present = bool(spf.get("present"))
     dmarc_present = bool(dmarc.get("present"))
     dmarc_policy = str(dmarc.get("policy") or "").lower()
@@ -1460,6 +1502,10 @@ def wrap_domain(raw: dict[str, Any], *, context: str | None = None) -> dict[str,
         warnings.append(f"ct_log_unavailable:{ct.get('skipped_reason')}")
     if ct_count > 0:
         warnings.append(f"ct_revealed_{ct_count}_subdomains")
+    if _safe_int(ct.get("count") or 0, default=-1) == -1:
+        warnings.append("ct_log_count_unreadable")
+    if ct_alive.get("alive") and not ct_alive_count:
+        warnings.append("ct_alive_unreadable")
 
     # Tier-2 SSL deep warnings (only when SSL was actually inspected)
     if has_ssl:
@@ -1919,7 +1965,7 @@ def wrap_metadata(raw: dict[str, Any]) -> dict[str, Any]:
             confidence=0.10,
             method="local_binary_parse",
             source="local filesystem",
-            errors=[raw.get("error", "no_metadata_extracted")] if raw.get("error") else [],
+            errors=[str(raw["error"])] if raw.get("error") else [],
             reasoning=[
                 ("Nothing was extracted - either the format carries no metadata "
                 "or it was stripped; this cannot distinguish the two."),
@@ -1960,19 +2006,25 @@ def wrap_pipeline(raw: dict[str, Any]) -> dict[str, Any]:
     """
     if not isinstance(raw, dict):
         raw = {}
-    mods = raw.get("modules", {}) or {}
+    mods = _safe_dict(raw.get("modules"))
     # (name, verdict, confidence) per sub-module, in insertion order. The name
     # is carried because the aggregate verdict is meaningless without it: a
     # pipeline that reports `heuristic` tells the operator nothing actionable
     # unless it also says WHICH link was the weak one.
     sub_results: list[tuple[str, str, float]] = []
     unmapped: list[str] = []
+    malformed: list[str] = []
 
     # Inspect each sub-module and compute a mini-verdict for it.
     for name, sub in mods.items():
-        if not isinstance(sub, dict):
+        if sub is None:  # the module did not run
             continue
-        if name == "username_scan":
+        tb: dict[str, Any]
+        if not isinstance(sub, dict):
+            # It ran and returned something unreadable: a link, and a weak one.
+            malformed.append(str(name))
+            tb = {"verdict": UNVERIFIED, "confidence": _CONF_ANCHOR[UNVERIFIED]}
+        elif name == "username_scan":
             tb = wrap_username_scan(sub)["trust"]
         elif name == "email":
             tb = wrap_email(sub)["trust"]
@@ -2024,6 +2076,8 @@ def wrap_pipeline(raw: dict[str, Any]) -> dict[str, Any]:
     warnings = ["pipeline_verdict_equals_weakest_submodule"]
     if unmapped:
         warnings.append(f"pipeline_unmapped_modules:{','.join(sorted(unmapped))}")
+    if malformed:
+        warnings.append(f"pipeline_malformed_modules:{','.join(sorted(malformed))}")
 
     if weakest_module is None:
         reasoning = [
@@ -2043,6 +2097,11 @@ def wrap_pipeline(raw: dict[str, Any]) -> dict[str, Any]:
                 f"{len(unmapped)} module name(s) have no dispatch entry "
                 f"({', '.join(sorted(unmapped))}) and defaulted to unverified - "
                 f"that is an unrecognised NAME, not a failed lookup."
+            )
+        if malformed:
+            reasoning.append(
+                f"{len(malformed)} module(s) ({', '.join(sorted(malformed))}) "
+                f"returned a value that is not an object and count as unverified."
             )
 
     return envelope(
