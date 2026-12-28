@@ -117,7 +117,7 @@ def _safe_int(value: Any, default: int = 0) -> int:
     """
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: infinity
         return default
 
 
@@ -136,6 +136,22 @@ def _safe_dict(value: Any) -> dict[str, Any]:
     passing a non-dict value for each wrapper's top-level nested field.
     """
     return value if isinstance(value, dict) else {}
+
+
+def _safe_list(value: Any) -> list[Any]:
+    """Coerce a caller-supplied collection field to a list, never raising.
+
+    ``raw.get("key") or []`` has the same gap as the one ``_safe_dict`` closes:
+    a truthy value of the wrong type passes through, and iterating it or taking
+    its length raises. A string or a mapping can be iterated, but its characters
+    or keys are not entries, so both count as "no data".
+    """
+    if isinstance(value, (str, bytes, dict)):
+        return []
+    try:
+        return list(value)
+    except TypeError:
+        return []
 
 
 def _enforce_band(
@@ -496,11 +512,13 @@ IDENTITY_MAX_BOOST = 0.20
 def _platforms_from_envelope(env: dict[str, Any]) -> set[str]:
     """Extract the set of sites this username was *found* on."""
     try:
-        results = env.get("result", {}).get("results", []) or []
+        results = _safe_list(env.get("result", {}).get("results"))
     except AttributeError:
         return set()
     sites: set[str] = set()
     for r in results:
+        if not isinstance(r, dict):
+            continue
         if r.get("status") == "found" and r.get("site"):
             sites.add(str(r["site"]))
     return sites
@@ -613,7 +631,7 @@ def wrap_username_scan(
 
     # The caller passes the raw username-scan dict:
     # {sites_checked, sites_found, results: [...]}.
-    raw_results = [r for r in (raw.get("results") or []) if isinstance(r, dict)]
+    raw_results = [r for r in _safe_list(raw.get("results")) if isinstance(r, dict)]
     err_count = sum(1 for r in raw_results if r.get("status") == "error")
     # How many sites actually responded at all -- independent of strict
     # mode's confidence filtering below, which only drops "found" hits for
@@ -636,7 +654,7 @@ def wrap_username_scan(
     for r in raw_results:
         rr = dict(r)
         site = rr.get("site", "")
-        if site and site in site_confs:
+        if site and isinstance(site, str) and site in site_confs:
             hc = round(site_confs[site], 4)
             rr["historical_confidence"] = hc
             # Only run anomaly check on "found" hits — anomalies on misses
@@ -884,7 +902,7 @@ def wrap_email(raw: dict[str, Any], *, context: str | None = None) -> dict[str, 
     validation = _safe_dict(raw.get("validation"))
     format_valid = bool(validation.get("format_valid"))
     mx_reachable = bool(validation.get("mx_reachable"))
-    mx_records = validation.get("mx_records") or []
+    mx_records = _safe_list(validation.get("mx_records"))
     mx_provider = validation.get("mx_provider")
     spf = _safe_dict(validation.get("spf"))
     dmarc = _safe_dict(validation.get("dmarc"))
@@ -1208,7 +1226,7 @@ def wrap_phone(raw: dict[str, Any], *, context: str | None = None) -> dict[str, 
                 "carrier_source": parsed.get("carrier_source"),
                 "messenger_hits": hit_count,
                 "messengers_checked": [
-                    s.get("platform") for s in social if isinstance(s, dict)
+                    s.get("platform") for s in _safe_list(social) if isinstance(s, dict)
                 ],
                 "numverify_used": bool(reverse.get("lookup_done")),
                 "context": context or "default",
@@ -1244,7 +1262,7 @@ def wrap_ip(raw: dict[str, Any], *, context: str | None = None) -> dict[str, Any
 
     is_tor = bool(tor.get("is_tor"))
     dnsbl_listed = bool(dnsbl.get("listed"))
-    dnsbl_hits = list(dnsbl.get("hits") or [])
+    dnsbl_hits = [h for h in _safe_list(dnsbl.get("hits")) if isinstance(h, dict)]
     asn_class = asn.get("class") or "unknown"
     asn_label = asn.get("label")
 
@@ -1397,7 +1415,7 @@ def wrap_domain(raw: dict[str, Any], *, context: str | None = None) -> dict[str,
     dnssec_validated = bool(dnssec.get("validated"))
     dnssec_checked = bool(dnssec.get("checked"))
     ct_count = _safe_int(ct.get("count") or 0)
-    ct_alive_count = len(ct_alive.get("alive") or [])
+    ct_alive_count = len(_safe_list(ct_alive.get("alive")))
     spf_present = bool(spf.get("present"))
     dmarc_present = bool(dmarc.get("present"))
     dmarc_policy = str(dmarc.get("policy") or "").lower()
@@ -1960,7 +1978,7 @@ def wrap_pipeline(raw: dict[str, Any]) -> dict[str, Any]:
     """
     if not isinstance(raw, dict):
         raw = {}
-    mods = raw.get("modules", {}) or {}
+    mods = _safe_dict(raw.get("modules"))
     # (name, verdict, confidence) per sub-module, in insertion order. The name
     # is carried because the aggregate verdict is meaningless without it: a
     # pipeline that reports `heuristic` tells the operator nothing actionable

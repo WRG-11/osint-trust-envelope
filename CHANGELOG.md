@@ -30,6 +30,15 @@ the package follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Seven payload fields still crashed a wrapper when they held the wrong type:
+  `results` and `site` (`wrap_username_scan`), `validation.mx_records`
+  (`wrap_email`), `social_checks` (`wrap_phone`), `dnsbl.hits` (`wrap_ip`),
+  `ct_alive.alive` (`wrap_domain`) and `modules` (`wrap_pipeline`). They now
+  count as "no data", and a malformed entry in `dnsbl.hits` is skipped.
+- `corroborate_identities` raised on an envelope whose `results` is not a list
+  of objects. It now skips what it cannot read.
+- An infinite `services_found` or `ct_logs.count` raised `OverflowError`; it
+  now counts as 0.
 - `validate_envelope` raised `TypeError` on a `trust.verdict` that is a list or
   an object. It now reports it, as it does every other malformed field.
 - The ceiling table had no row for `wrap_name` or `wrap_generic`.
