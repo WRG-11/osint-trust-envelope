@@ -155,3 +155,52 @@ def test_any_real_sequence_is_still_read(kind: Any) -> None:
     trust = _trust(wrap_email({"validation": {
         "format_valid": True, "mx_reachable": True, "mx_records": kind(["mx1", "mx2"])}}))
     assert trust["extra"]["mx_count"] == 2
+
+
+BREACH = {"password_check": {"checked": True}, "email_check": {"checked": True}}
+MISS = {"site": "GitLab", "status": "not_found"}
+
+
+@pytest.mark.parametrize("bad", ["error: timeout", "", 5, False, [], [1]])
+def test_pipeline_module_that_is_not_a_dict_is_the_weakest_link(bad: Any) -> None:
+    trust = _trust(wrap_pipeline({"modules": {"breach": BREACH, "ip": bad}}))
+    assert trust["verdict"] == "unverified"
+    assert trust["extra"]["weakest_module"] == "ip"
+    assert "pipeline_malformed_modules:ip" in trust["warnings"]
+    assert any("(ip)" in r and "not an object" in r for r in trust["reasoning"])
+
+
+def test_pipeline_malformed_module_with_an_unknown_name_is_reported_once() -> None:
+    trust = _trust(wrap_pipeline({"modules": {"zeta": 1, "alpha": "x"}}))
+    assert "pipeline_malformed_modules:alpha,zeta" in trust["warnings"]
+    assert not any(w.startswith("pipeline_unmapped_modules") for w in trust["warnings"])
+
+
+def test_pipeline_module_that_did_not_run_is_not_a_link() -> None:
+    absent = wrap_pipeline({"modules": {"breach": BREACH}})["trust"]
+    assert absent["verdict"] == "verified"
+    assert _trust(wrap_pipeline({"modules": {"breach": BREACH, "ip": None}})) == absent
+
+
+@pytest.mark.parametrize("bad", NOT_A_DICT)
+def test_unreadable_scan_rows_count_as_sites_that_failed(bad: Any) -> None:
+    trust = _trust(wrap_username_scan({"results": [MISS] + [bad] * 9}))
+    assert trust["verdict"] == "unverified"
+    assert "majority_sites_errored" in trust["warnings"]
+    assert "9_unreadable_result_rows" in trust["warnings"]
+    assert trust["extra"]["sites_errored"] == 9
+    assert trust["extra"]["sites_checked"] == 10
+
+
+def test_unreadable_scan_row_weighs_the_same_as_an_error_row() -> None:
+    junk = _trust(wrap_username_scan({"results": [FOUND, MISS, MISS, "x", "x"]}))
+    failed = {"status": "error"}
+    error = _trust(wrap_username_scan({"results": [FOUND, MISS, MISS, failed, failed]}))
+    assert (junk["verdict"], junk["confidence"]) == (error["verdict"], error["confidence"])
+    assert junk["extra"] == error["extra"]
+    assert not any("unreadable" in w for w in error["warnings"])
+
+
+def test_unreadable_scan_row_is_not_said_to_have_responded() -> None:
+    trust = _trust(wrap_username_scan({"results": [MISS, MISS, MISS, "error"]}))
+    assert trust["reasoning"][0].startswith("3 sites responded cleanly")

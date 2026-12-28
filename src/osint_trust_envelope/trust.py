@@ -632,8 +632,13 @@ def wrap_username_scan(
 
     # The caller passes the raw username-scan dict:
     # {sites_checked, sites_found, results: [...]}.
-    raw_results = [r for r in _safe_list(raw.get("results")) if isinstance(r, dict)]
-    err_count = sum(1 for r in raw_results if r.get("status") == "error")
+    all_rows = _safe_list(raw.get("results"))
+    raw_results = [r for r in all_rows if isinstance(r, dict)]
+    # A row nobody can read is a site that gave no answer: it weighs the same as
+    # an "error" row, so a mostly unreadable scan is not a clean negative.
+    unreadable_rows = len(all_rows) - len(raw_results)
+    err_count = unreadable_rows + sum(
+        1 for r in raw_results if r.get("status") == "error")
     # How many sites actually responded at all -- independent of strict
     # mode's confidence filtering below, which only drops "found" hits for
     # being low-confidence. A site that answered "found" but got filtered
@@ -642,7 +647,7 @@ def wrap_username_scan(
     # majority-error verdict out of a scan that mostly worked. See
     # ``checked_after`` for the (deliberately different) post-filter count
     # used for the confidence-ratio math and the reported extras.
-    responded_count = len(raw_results)
+    responded_count = len(all_rows)
     parking_hits = sum(
         1 for r in raw_results
         if r.get("status") == "not_found" and "parking" in str(r.get("message", "")).lower()
@@ -682,7 +687,7 @@ def wrap_username_scan(
 
     # Recompute counts AFTER strict filter so the UI sees consistent numbers.
     found_after = sum(1 for r in enriched if r.get("status") == "found")
-    checked_after = len(enriched)
+    checked_after = len(enriched) + unreadable_rows
 
     if checked_after == 0:
         verdict, conf = UNVERIFIED, 0.05
@@ -698,7 +703,7 @@ def wrap_username_scan(
         verdict, conf = INFERRED, 0.60
         warnings.append("no_hits_but_sites_responded")
         reasoning.append(
-            f"{checked_after} sites responded cleanly, zero hits - strong negative signal."
+            f"{len(enriched)} sites responded cleanly, zero hits - strong negative signal."
         )
         if parking_hits > 0:
             reasoning.append(
@@ -820,6 +825,8 @@ def wrap_username_scan(
         if r.get("status") == "found" and r.get("site") and not isinstance(r["site"], str))
     if unreadable_sites:
         warnings.append(f"{unreadable_sites}_hits_with_unreadable_site")
+    if unreadable_rows:
+        warnings.append(f"{unreadable_rows}_unreadable_result_rows")
     if err_count > 0:
         warnings.append(f"{err_count}_sites_errored")
     if site_confs:
@@ -2006,12 +2013,18 @@ def wrap_pipeline(raw: dict[str, Any]) -> dict[str, Any]:
     # unless it also says WHICH link was the weak one.
     sub_results: list[tuple[str, str, float]] = []
     unmapped: list[str] = []
+    malformed: list[str] = []
 
     # Inspect each sub-module and compute a mini-verdict for it.
     for name, sub in mods.items():
-        if not isinstance(sub, dict):
+        if sub is None:  # the module did not run
             continue
-        if name == "username_scan":
+        tb: dict[str, Any]
+        if not isinstance(sub, dict):
+            # It ran and returned something unreadable: a link, and a weak one.
+            malformed.append(str(name))
+            tb = {"verdict": UNVERIFIED, "confidence": _CONF_ANCHOR[UNVERIFIED]}
+        elif name == "username_scan":
             tb = wrap_username_scan(sub)["trust"]
         elif name == "email":
             tb = wrap_email(sub)["trust"]
@@ -2063,6 +2076,8 @@ def wrap_pipeline(raw: dict[str, Any]) -> dict[str, Any]:
     warnings = ["pipeline_verdict_equals_weakest_submodule"]
     if unmapped:
         warnings.append(f"pipeline_unmapped_modules:{','.join(sorted(unmapped))}")
+    if malformed:
+        warnings.append(f"pipeline_malformed_modules:{','.join(sorted(malformed))}")
 
     if weakest_module is None:
         reasoning = [
@@ -2082,6 +2097,11 @@ def wrap_pipeline(raw: dict[str, Any]) -> dict[str, Any]:
                 f"{len(unmapped)} module name(s) have no dispatch entry "
                 f"({', '.join(sorted(unmapped))}) and defaulted to unverified - "
                 f"that is an unrecognised NAME, not a failed lookup."
+            )
+        if malformed:
+            reasoning.append(
+                f"{len(malformed)} module(s) ({', '.join(sorted(malformed))}) "
+                f"returned a value that is not an object and count as unverified."
             )
 
     return envelope(
